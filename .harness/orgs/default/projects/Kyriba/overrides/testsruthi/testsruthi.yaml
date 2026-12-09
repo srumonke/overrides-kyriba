@@ -8,4 +8,4 @@ overrides:
     variables:
       - name: test
         type: String
-        value: a
+        value: b
