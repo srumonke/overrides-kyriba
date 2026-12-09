@@ -10,11 +10,15 @@ machines:
 ## Files
 
 ```
-overrides/testsruthi.yaml          the override (Harness writes this file)
 policies/overrides.rego            the 4 rules
 scripts/check.sh                   run the rules locally
 .github/workflows/overrides-governance.yml   run the rules on every PR
 ```
+
+The override file itself is not in this repo — **Harness creates it** on first
+save. The check finds override files by *content*, not by path: any `.yaml`
+whose top-level `overrides:` block has an `identifier`. So it works wherever
+Harness puts the file, and you do not have to tell the policy the path.
 
 ## What enforces what
 
@@ -48,14 +52,20 @@ New Override**, choose **Remote**, and point it at:
 | Connector | `GitHub - srumonke` |
 | Repository | `overrides-kyriba` |
 | Branch | `main` |
-| YAML path | `overrides/testsruthi.yaml` |
+| YAML path | whatever Harness pre-fills — leave it alone |
+
+Harness fills the path in for you, following its own convention, which in this
+account looks like
+`.harness/orgs/default/projects/Kyriba/overrides/testsruthi.yaml`. Take
+whatever the field shows; the policy finds the file by content either way.
 
 Add the `test` / `String` / `a` variable and save. Harness commits the file to
 `main`.
 
-> That commit trips rule 4 and the Actions run goes red — **this is the first
-> thing to show.** It is the policy catching a direct commit to `main`. It is
-> also the only one you will allow, because it is the baseline.
+> That commit goes red in Actions, on three rules at once — the override, its
+> type and its variable are all new, and it landed on `main` outside a PR.
+> **This is the first thing to show**, and it is the only commit you allow,
+> because it is the baseline everything afterwards is diffed against.
 
 **3. Lock `main`**
 
