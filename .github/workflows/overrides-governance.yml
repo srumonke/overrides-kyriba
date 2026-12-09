@@ -1,0 +1,29 @@
+name: Overrides Governance
+
+# On a pull request: check what changed.
+# On a push to main: the policy fails on rule 4, so a bypass is recorded.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  governance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install opa
+        run: |
+          curl -fsSL -o /usr/local/bin/opa \
+            https://openpolicyagent.org/downloads/v0.70.0/opa_linux_amd64_static
+          chmod +x /usr/local/bin/opa
+
+      - name: Check overrides
+        env:
+          BASE_REF: origin/main
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: ./scripts/check.sh
