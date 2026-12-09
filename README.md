@@ -52,12 +52,12 @@ New Override**, choose **Remote**, and point it at:
 | Connector | `GitHub - srumonke` |
 | Repository | `overrides-kyriba` |
 | Branch | `main` |
-| YAML path | whatever Harness pre-fills — leave it alone |
+| YAML path | `.harness/orgs/default/projects/Kyriba/overrides/testsruthi/testsruthi.yaml` |
 
-Harness fills the path in for you, following its own convention, which in this
-account looks like
-`.harness/orgs/default/projects/Kyriba/overrides/testsruthi.yaml`. Take
-whatever the field shows; the policy finds the file by content either way.
+Note the path: overrides nest one level deeper than other entities —
+`overrides/<id>/<id>.yaml`, not `overrides/<id>.yaml` the way pipelines do.
+Harness pre-fills it; take whatever the field shows. The policy finds override
+files by content, so it works at any path.
 
 Add the `test` / `String` / `a` variable and save. Harness commits the file to
 `main`.
