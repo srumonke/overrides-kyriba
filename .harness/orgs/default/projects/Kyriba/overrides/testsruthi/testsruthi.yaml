@@ -1,0 +1,11 @@
+overrides:
+  identifier: testsruthi
+  type: ENV_GLOBAL_OVERRIDE
+  orgIdentifier: default
+  projectIdentifier: Kyriba
+  environmentRef: testsruthi
+  spec:
+    variables:
+      - name: test
+        type: String
+        value: a
