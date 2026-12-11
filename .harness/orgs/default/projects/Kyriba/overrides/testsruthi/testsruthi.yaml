@@ -2,5 +2,5 @@ overrides:
   variables:
     - name: test
       type: String
-      value: sruthi
+      value: test2
       required: false
