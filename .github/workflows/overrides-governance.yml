@@ -22,9 +22,12 @@ jobs:
             https://openpolicyagent.org/downloads/v0.70.0/opa_linux_amd64_static
           chmod +x /usr/local/bin/opa
 
+      # On a pull request, diff against main. On a push to main, main IS the
+      # commit just pushed, so diffing against it compares a file with itself
+      # and sees nothing -- use the commit main was at before the push.
       - name: Check overrides
         env:
-          BASE_REF: origin/main
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
           IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: ./scripts/check.sh
 

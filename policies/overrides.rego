@@ -54,9 +54,13 @@ deny[msg] {
 	msg := sprintf("variable '%v' changed type to '%v' - only the value of an existing override may change", [variable.name, variable.type])
 }
 
-# 5 - must arrive through a pull request
+# 5 - must arrive through a pull request. Gated on the file having actually
+# changed in this push, so that merging a reviewed pull request, or pushing
+# anything else at all, does not report every override in the repo as a direct
+# commit. Only an override that really moved on main is a bypass.
 deny[msg] {
 	not input.change.isPullRequest
+	input.head != input.base
 	msg := "overrides were committed straight to main - use a branch and open a pull request"
 }
 
