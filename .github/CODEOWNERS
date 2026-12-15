@@ -1,0 +1,17 @@
+# The platform team reviews anything that changes the shape of the governance,
+# as opposed to the value of an override.
+#
+# This has teeth only with branch protection on main: Settings -> Branches ->
+# Require a pull request before merging -> Require review from Code Owners.
+# Without that, CODEOWNERS requests a review but nothing waits for it.
+
+# Who the platform team is, and what the rules are.
+/.github/platform-team   @srumonke
+/.github/CODEOWNERS      @srumonke
+/.github/workflows/      @srumonke
+/policies/               @srumonke
+/scripts/                @srumonke
+
+# The overrides themselves. A value change still comes here for review -- the
+# policies decide what MAY change, a reviewer decides whether it SHOULD.
+/.harness/               @srumonke

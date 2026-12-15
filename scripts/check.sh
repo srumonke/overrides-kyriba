@@ -15,11 +15,26 @@
 #
 #   ./scripts/check.sh                        # on a branch -> treated as a PR
 #   IS_PULL_REQUEST=false ./scripts/check.sh  # pretend it went straight to main
+#   ACTOR=srumonke ./scripts/check.sh         # as a member of the platform team
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 BASE_REF="${BASE_REF:-origin/main}"
 git rev-parse --verify --quiet "$BASE_REF" >/dev/null || BASE_REF=main
+
+# Who is pushing, and are they on the platform team? The workflow passes
+# github.actor. Locally ACTOR is unset, which counts as "not platform" -- the
+# restrictive answer, so a local run never reports a change as more permissible
+# than CI will.
+ACTOR="${ACTOR:-}"
+PLATFORM_TEAM_FILE="${PLATFORM_TEAM_FILE:-.github/platform-team}"
+actor_is_platform=false
+if [ -n "$ACTOR" ] && [ -f "$PLATFORM_TEAM_FILE" ]; then
+	if sed -e 's/#.*//' -e 's/[[:space:]]//g' "$PLATFORM_TEAM_FILE" |
+		grep -qxF "$ACTOR"; then
+		actor_is_platform=true
+	fi
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -53,7 +68,7 @@ candidates=$(
 
 found=0
 failed=0
-echo "branch '$branch', pull request: $IS_PULL_REQUEST"
+echo "branch '$branch', pull request: $IS_PULL_REQUEST, actor '${ACTOR:-unset}' platform team: $actor_is_platform"
 
 for path in $candidates; do
 	# the two sides of the diff, and whether either of them is an override
@@ -76,8 +91,9 @@ for path in $candidates; do
 	found=$((found + 1))
 
 	jq -nc --argjson base "$(y2j "$base")" --argjson head "$(y2j "$head")" \
-		--argjson ispr "$IS_PULL_REQUEST" \
-		'{base: $base, head: $head, change: {isPullRequest: $ispr}}' >"$tmp/input.json"
+		--argjson ispr "$IS_PULL_REQUEST" --argjson isplat "$actor_is_platform" \
+		'{base: $base, head: $head,
+		  change: {isPullRequest: $ispr, actorIsPlatform: $isplat}}' >"$tmp/input.json"
 
 	denials=$(opa eval --v0-compatible -d policies/overrides.rego -i "$tmp/input.json" \
 		-f json 'data.overrides.deny' | jq -c '.result[0].expressions[0].value // []')

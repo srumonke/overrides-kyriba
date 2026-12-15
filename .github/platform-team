@@ -1,0 +1,17 @@
+# GitHub logins of the platform team, for scripts/check.sh.
+#
+# This is the pull-request half of the control that Harness enforces at the save
+# dialog via the user group Platform_Team (project Kyriba -> Access Control ->
+# User Groups). Keep the two in step: a person who can add an override key in
+# the Harness UI but is missing here will have their own pull request rejected.
+#
+# In a GitHub organisation you would use a team here instead and drop the file --
+# `gh api orgs/<org>/teams/platform/memberships/<login>`. This repository is
+# under a personal account, where teams do not exist, so the membership is a
+# reviewed file: changing it needs a pull request like anything else, and
+# CODEOWNERS puts it in front of a reviewer.
+#
+# One login per line. Comments and blank lines are ignored.
+
+srumonke
+srumonkatharness

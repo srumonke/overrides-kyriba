@@ -29,6 +29,10 @@ jobs:
         env:
           BASE_REF: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
           IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+          # Decides whether adding or removing a key is allowed, per
+          # .github/platform-team. On a pull request this is the author, not
+          # whoever approves it.
+          ACTOR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor }}
         run: ./scripts/check.sh
 
       # The copy of record for the Harness On Save policy lives here too, so

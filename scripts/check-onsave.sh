@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Exercises policies/overrides_onsave.rego against the payloads Harness actually
-# sends on an override save, so the Harness policy can be changed with some
-# confidence.
+# sends on an override save.
 #
-# Every payload below is in the shape Harness really uses -- gitConfig plus the
-# override content, and nothing else. Three of them are captured verbatim from
-# Harness policy evaluations and are named LIVE; the rest are that same shape
-# with one thing changed. Nothing here is written from the documentation
-# samples: their field paths do not match reality, and an allow list with a
-# wrong field path refuses every save.
+# The point of nearly every case is the SAME save made by two different people:
+# a developer, and a member of Platform_Team. The override content is identical;
+# only input.metadata.userGroups differs. That is the whole control.
+#
+# The payload shape is the real one -- gitConfig plus the override content, and
+# a metadata block naming the principal and their groups. Captured cases are
+# marked LIVE. Nothing here is written from the documentation samples: their
+# field paths do not match reality.
 #
 # Harness stores the policy as rego v0, hence --v0-compatible.
 #
@@ -23,10 +24,36 @@ trap 'rm -rf "$tmp"' EXIT
 pass=0
 fail=0
 
-# expect <name> <allow|deny> <<<payload
+# The metadata Harness attaches, trimmed to the fields the policy reads. The
+# group lists are real: every user is in the _all_users groups, and the demo
+# user is additionally in Platform_Team.
+dev_meta='{"metadata": {
+  "user": {"email": "dev@kyriba.example"},
+  "userGroups": [{"identifier": "_project_all_users"},
+                 {"identifier": "_account_all_users"},
+                 {"identifier": "Dev_Approvers"}]}}'
+
+platform_meta='{"metadata": {
+  "user": {"email": "sruthi.krishnamurthy@harness.io"},
+  "userGroups": [{"identifier": "_project_all_users"},
+                 {"identifier": "_account_all_users"},
+                 {"identifier": "Release_Managers"},
+                 {"identifier": "Platform_Team"}]}}'
+
+# expect <name> <dev|platform|nobody> <allow|deny> <<<overrideEntity-payload
 expect() {
-	local name=$1 want=$2
-	cat >"$tmp/input.json"
+	local name=$1 who=$2 want=$3 meta
+	case "$who" in
+	dev) meta=$dev_meta ;;
+	platform) meta=$platform_meta ;;
+	nobody) meta='{}' ;;
+	*)
+		echo "unknown principal '$who'" >&2
+		exit 2
+		;;
+	esac
+
+	jq -s '.[0] * .[1]' - <(echo "$meta") >"$tmp/input.json"
 
 	local denials got
 	denials=$(opa eval --v0-compatible -d "$POLICY" -i "$tmp/input.json" \
@@ -36,10 +63,10 @@ expect() {
 
 	if [ "$got" = "$want" ]; then
 		pass=$((pass + 1))
-		printf '  ok    %-46s %s\n' "$name" "$got"
+		printf '  ok    %-10s %-40s %s\n' "$who" "$name" "$got"
 	else
 		fail=$((fail + 1))
-		printf '  FAIL  %-46s want %s, got %s\n' "$name" "$want" "$got"
+		printf '  FAIL  %-10s %-40s want %s, got %s\n' "$who" "$name" "$want" "$got"
 	fi
 	[ "$got" = allow ] || echo "$denials" | jq -r '.[] | "          - " + .'
 }
@@ -47,13 +74,13 @@ expect() {
 echo "$POLICY"
 
 # ---------------------------------------------------------------------------
-# SERVICE SPECIFIC override -- testsruthi_test, service `test` in environment
-# testsruthi. Harness writes it to .harness/testsruthi_test.yaml.
+# The same change, made by a developer and by the platform team.
+# Override: testsruthi_test, Service Specific, service `test`.
 # ---------------------------------------------------------------------------
 
-# Captured verbatim from evaluation 68766184: a developer added the variable
-# `gdds` and aimed the commit at main. Both rules fired. This is the demo.
-expect "LIVE: + a variable, committed to main" deny <<'JSON'
+# LIVE, evaluation 68766184: the variable `gdds` added, commit aimed at main.
+echo "-- adding a variable --"
+expect "+ a variable, to main" dev deny <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "main",
                 "connectorRef": "account.github_srumonke",
@@ -62,10 +89,38 @@ expect "LIVE: + a variable, committed to main" deny <<'JSON'
                 {"name": "gdds", "required": false, "type": "String", "value": "sds"}]}}
 JSON
 
-# The same save with the variable removed and aimed at a branch: allowed. This
-# is the freedom a developer is meant to have, and any change to the policy must
-# keep it passing.
-expect "SERVICE: value change, new branch" allow <<'JSON'
+# The same save on a branch: refused for a developer, allowed for the platform
+# team. This pair is the demo.
+expect "+ a variable, on a branch" dev deny <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "add-gdds",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "String", "value": "b"},
+                {"name": "gdds", "required": false, "type": "String", "value": "sds"}]}}
+JSON
+
+expect "+ a variable, on a branch" platform allow <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "add-gdds",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "String", "value": "b"},
+                {"name": "gdds", "required": false, "type": "String", "value": "sds"}]}}
+JSON
+
+# ... but not straight to main. Rule 6 binds the platform team too.
+expect "+ a variable, to main" platform deny <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "main",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "String", "value": "b"},
+                {"name": "gdds", "required": false, "type": "String", "value": "sds"}]}}
+JSON
+
+echo "-- changing a value: what a developer is for --"
+expect "value change, on a branch" dev allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "testsruthi_test-patch",
                 "connectorRef": "account.github_srumonke",
@@ -73,7 +128,7 @@ expect "SERVICE: value change, new branch" allow <<'JSON'
   "variables": [{"name": "test", "required": false, "type": "String", "value": "anything-at-all"}]}}
 JSON
 
-expect "SERVICE: value change, commit to main" deny <<'JSON'
+expect "value change, to main" dev deny <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "main",
                 "connectorRef": "account.github_srumonke",
@@ -81,7 +136,42 @@ expect "SERVICE: value change, commit to main" deny <<'JSON'
   "variables": [{"name": "test", "required": false, "type": "String", "value": "x"}]}}
 JSON
 
-expect "SERVICE: + a config file override" deny <<'JSON'
+echo "-- removing a variable --"
+expect "delete the variable" dev deny <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "testsruthi_test-patch",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": []}}
+JSON
+
+expect "delete the variable" platform allow <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "testsruthi_test-patch",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": []}}
+JSON
+
+echo "-- retyping a variable --"
+expect "retype to Secret" dev deny <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "testsruthi_test-patch",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "Secret", "value": "s"}]}}
+JSON
+
+expect "retype to Secret" platform allow <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "testsruthi_test-patch",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "Secret", "value": "s"}]}}
+JSON
+
+echo "-- adding an override type --"
+expect "+ a config file override" dev deny <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "testsruthi_test-patch",
                 "connectorRef": "account.github_srumonke",
@@ -91,41 +181,44 @@ expect "SERVICE: + a config file override" deny <<'JSON'
     "spec": {"store": {"type": "Harness", "spec": {"files": ["/abc"]}}}}}]}}
 JSON
 
-expect "SERVICE: delete the variable" deny <<'JSON'
+expect "+ a config file override" platform allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "testsruthi_test-patch",
                 "connectorRef": "account.github_srumonke",
                 "filePath": ".harness/testsruthi_test.yaml"},
-  "variables": []}}
+  "variables": [{"name": "test", "required": false, "type": "String", "value": "x"}],
+  "configFiles": [{"configFile": {"identifier": "cf1",
+    "spec": {"store": {"type": "Harness", "spec": {"files": ["/abc"]}}}}}]}}
 JSON
 
-expect "SERVICE: retype the variable to Secret" deny <<'JSON'
+echo "-- creating an override, and renaming one --"
+# The file name is the identifier, so a file nobody has recorded is a new
+# override -- whether it was created or renamed into place.
+expect "an override nobody recorded" dev deny <<'JSON'
 {"overrideEntity": {
-  "gitConfig": {"branch": "testsruthi_test-patch",
+  "gitConfig": {"branch": "new-override",
                 "connectorRef": "account.github_srumonke",
-                "filePath": ".harness/testsruthi_test.yaml"},
-  "variables": [{"name": "test", "required": false, "type": "Secret", "value": "s"}]}}
+                "filePath": ".harness/testsruthi_valuelogger.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "String", "value": "x"}]}}
 JSON
 
-# The file name is the identifier, so moving or renaming the file takes the
-# override outside the allow list. Intended: re-pointing an override is a
-# platform-team change.
-expect "SERVICE: file renamed" deny <<'JSON'
+expect "an override nobody recorded" platform allow <<'JSON'
 {"overrideEntity": {
-  "gitConfig": {"branch": "testsruthi_test-patch",
+  "gitConfig": {"branch": "new-override",
                 "connectorRef": "account.github_srumonke",
                 "filePath": ".harness/testsruthi_valuelogger.yaml"},
   "variables": [{"name": "test", "required": false, "type": "String", "value": "x"}]}}
 JSON
 
 # ---------------------------------------------------------------------------
-# GLOBAL ENVIRONMENT override -- testsruthi. Same payload shape, different
-# path: Harness wrote this one under the nested overrides/<env>/ convention.
-# The policy does not care which, because it reads the file name.
+# The Global Environment override, testsruthi. Same rules, different file. The
+# policy reads the identifier from the file name, so it does not care that this
+# one sits under the nested overrides/<env>/ convention.
 # ---------------------------------------------------------------------------
+echo "-- the global environment override --"
 
-# Captured verbatim from evaluation 67791231: a plain value change in the UI.
-expect "LIVE: global value change in the UI" allow <<'JSON'
+# LIVE, evaluation 67791231: a plain value change in the UI.
+expect "value change in the UI" dev allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "undefined-patch",
                 "connectorRef": "account.github_srumonke",
@@ -133,7 +226,7 @@ expect "LIVE: global value change in the UI" allow <<'JSON'
   "variables": [{"name": "test", "required": false, "type": "String", "value": "sruthi"}]}}
 JSON
 
-expect "GLOBAL: + a second variable" deny <<'JSON'
+expect "+ a second variable" dev deny <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "undefined-patch",
                 "connectorRef": "account.github_srumonke",
@@ -142,16 +235,7 @@ expect "GLOBAL: + a second variable" deny <<'JSON'
                 {"name": "newvar", "required": false, "type": "String", "value": "x"}]}}
 JSON
 
-expect "GLOBAL: + a manifest override" deny <<'JSON'
-{"overrideEntity": {
-  "gitConfig": {"branch": "undefined-patch",
-                "connectorRef": "account.github_srumonke",
-                "filePath": ".harness/orgs/default/projects/Kyriba/overrides/testsruthi/testsruthi.yaml"},
-  "variables": [{"name": "test", "required": false, "type": "String", "value": "sruthi"}],
-  "manifests": [{"manifest": {"identifier": "m1", "type": "Values"}}]}}
-JSON
-
-expect "GLOBAL: value change, commit to master" deny <<'JSON'
+expect "value change, to master" dev deny <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "master",
                 "connectorRef": "account.github_srumonke",
@@ -159,30 +243,31 @@ expect "GLOBAL: value change, commit to master" deny <<'JSON'
   "variables": [{"name": "test", "required": false, "type": "String", "value": "sruthi"}]}}
 JSON
 
-# A brand new override, for an environment nobody approved.
-expect "an override that is not in the allow list" deny <<'JSON'
-{"overrideEntity": {
-  "gitConfig": {"branch": "prod-patch",
-                "connectorRef": "account.github_srumonke",
-                "filePath": ".harness/orgs/default/projects/Kyriba/overrides/prod/prod.yaml"},
-  "variables": [{"name": "test", "required": false, "type": "String", "value": "x"}]}}
-JSON
-
 # ---------------------------------------------------------------------------
-# INLINE, captured verbatim from evaluation 68763177 -- an attempt to create
-# testsruthi_test inline via the API, with identifier / environmentRef /
-# serviceRef / type all supplied in the request body. Harness forwarded none of
-# them, and there is no gitConfig either, so nothing identifies the override:
-# the policy derives "unknown" and rule 1 refuses the save.
+# Fail closed. LIVE inline payload, evaluation 68763177: an attempt to create
+# testsruthi_test inline via the API. Harness forwarded no gitConfig and no
+# metadata, so nothing identifies the override OR the principal. Unidentified
+# means "not in Platform_Team", which is the restrictive branch, so rule 1
+# refuses it -- an allow list keyed on identity has to fail that way round.
 #
-# The consequence is bigger than one blocked create -- with Git Experience off,
-# this policy denies EVERY inline override save, a plain value change included.
-# See README; remote storage is what makes identity, and therefore the allow
-# list, expressible at all.
+# While Git Experience is off, this denies EVERY inline override save, a plain
+# value change included. See README.
 # ---------------------------------------------------------------------------
-expect "LIVE INLINE: unidentifiable, denied" deny <<'JSON'
+echo "-- fail closed --"
+expect "LIVE INLINE: no identity at all" nobody deny <<'JSON'
 {"overrideEntity": {
   "variables": [{"name": "test", "required": false, "type": "String", "value": "b"}]}}
+JSON
+
+# A payload that names the override but not the principal is treated as a
+# developer's, not the platform team's.
+expect "known override, unknown principal" nobody deny <<'JSON'
+{"overrideEntity": {
+  "gitConfig": {"branch": "testsruthi_test-patch",
+                "connectorRef": "account.github_srumonke",
+                "filePath": ".harness/testsruthi_test.yaml"},
+  "variables": [{"name": "test", "required": false, "type": "String", "value": "x"},
+                {"name": "sneaky", "required": false, "type": "String", "value": "y"}]}}
 JSON
 
 echo "$pass passed, $fail failed"
