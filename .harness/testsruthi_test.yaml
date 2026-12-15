@@ -1,0 +1,6 @@
+overrides:
+  variables:
+    - name: test
+      type: String
+      value: b
+      required: false
