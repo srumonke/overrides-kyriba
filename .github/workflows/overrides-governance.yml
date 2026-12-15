@@ -1,7 +1,7 @@
 name: Overrides Governance
 
 # On a pull request: check what changed.
-# On a push to main: the policy fails on rule 4, so a bypass is recorded.
+# On a push to main: the policy fails on rule 5, so a bypass is recorded.
 on:
   pull_request:
     branches: [main]
@@ -27,3 +27,9 @@ jobs:
           BASE_REF: origin/main
           IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: ./scripts/check.sh
+
+      # The copy of record for the Harness On Save policy lives here too, so
+      # test it here: a change to it that breaks a legitimate value change
+      # should fail the PR, not the next developer's save.
+      - name: Check the Harness On Save policy
+        run: ./scripts/check-onsave.sh

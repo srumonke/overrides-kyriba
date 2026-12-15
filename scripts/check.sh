@@ -2,10 +2,14 @@
 # Evaluates policies/overrides.rego against every Harness override file in the
 # repo, wherever Harness decided to put it.
 #
-# Override files are found by content, not by path: any .yaml/.yml whose
-# top-level `overrides:` block has an identifier. So it does not matter whether
-# Harness writes to overrides/testsruthi.yaml or
-# .harness/orgs/default/projects/Kyriba/overrides/testsruthi.yaml.
+# Override files are found by content, not by path: any .yaml/.yml with a
+# non-empty top-level `overrides:` block. That matters, because the two
+# overrides in this repo live at quite different paths --
+#   .harness/orgs/default/projects/Kyriba/overrides/testsruthi/testsruthi.yaml
+#   .harness/testsruthi_test.yaml
+# and the path is chosen in the save dialog, not fixed by Harness. Detection by
+# content keeps working wherever the next one lands, and ignores .harness files
+# that are services, environments and so on.
 #
 # Needs only opa, jq and git. opa doubles as the YAML parser.
 #
@@ -33,8 +37,10 @@ y2j() {
 		jq -c '.result[0].expressions[0].value // {}' 2>/dev/null || echo '{}'
 }
 
-# does this file hold a Harness override?
-is_override() { [ "$(y2j "$1" | jq -r '.identifier // "null"')" != "null" ]; }
+# Does this file hold a Harness override? The file carries no identifier, so the
+# test is a top-level `overrides:` block with something in it. Never call this on
+# the empty sentinel -- that is what it is designed to reject.
+is_override() { [ "$(y2j "$1" | jq 'keys | length')" != "0" ]; }
 
 # every yaml that exists now (tracked or not) or existed on the base branch
 candidates=$(
@@ -50,16 +56,23 @@ failed=0
 echo "branch '$branch', pull request: $IS_PULL_REQUEST"
 
 for path in $candidates; do
+	# the two sides of the diff, and whether either of them is an override
+	is=0
+
 	head="$empty"
-	[ -f "$path" ] && head="$path"
+	if [ -f "$path" ]; then
+		head="$path"
+		is_override "$head" && is=1
+	fi
 
 	base="$empty"
 	if git cat-file -e "$BASE_REF:$path" 2>/dev/null; then
 		base="$tmp/base.yaml"
 		git show "$BASE_REF:$path" >"$base"
+		is_override "$base" && is=1
 	fi
 
-	is_override "$head" || is_override "$base" || continue
+	[ "$is" = 1 ] || continue
 	found=$((found + 1))
 
 	jq -nc --argjson base "$(y2j "$base")" --argjson head "$(y2j "$head")" \
@@ -79,8 +92,8 @@ for path in $candidates; do
 done
 
 if [ "$found" = "0" ]; then
-	echo "  no override files in the repo yet - nothing to check"
-	exit 0
+	echo "  no override files in the repo - nothing to check"
+	exit 1
 fi
 
 [ "$failed" = "0" ] || exit 1
