@@ -4,3 +4,7 @@ overrides:
       type: String
       value: b
       required: false
+    - name: test3
+      type: String
+      value: s
+      required: false
