@@ -8,3 +8,11 @@ overrides:
       type: String
       value: sds
       required: false
+    - name: tedsdsa
+      type: String
+      value: asdsa
+      required: false
+    - name: sdcsadcasd
+      type: String
+      value: sdsd
+      required: false
