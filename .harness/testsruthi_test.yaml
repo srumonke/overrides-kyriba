@@ -12,3 +12,7 @@ overrides:
       type: String
       value: asdsa
       required: false
+    - name: sdcsadcasd
+      type: String
+      value: sdsd
+      required: false
