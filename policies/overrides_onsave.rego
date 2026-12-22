@@ -3,8 +3,9 @@
 #
 #   Platform_Team     may add, remove and retype override variables, and add
 #                     override types. They own the shape of an override.
-#   everyone else     may change the VALUE of a variable that already exists,
-#                     and nothing else.
+#   everyone else     may change the VALUE of a variable, and nothing else.
+#                     (Adding / removing a variable is refused on the pull
+#                     request -- see THE LIMIT below.)
 #   nobody            may commit an override straight to main.
 #
 # Privilege comes from Harness user group membership, read out of the save
@@ -33,16 +34,14 @@
 # makes group-based control possible: it names the principal doing the saving
 # and every group they belong to.
 #
-# THE ONE LIMIT, and the reason `existing_variables` below is not dead weight:
-# a save payload is the override *as proposed*. There is no "before" state, so
-# "did this add a key?" cannot be answered from the payload alone -- only "does
-# this contain key X". `existing_variables` is the stand-in for that missing
-# before-state. It is not a list of what is permitted; it is a record of what is
-# there today, and only the rules that need a before-state consult it. Members
-# of Platform_Team skip those rules entirely, so adding a key never requires
-# editing this file -- but a key they add should be recorded here afterwards, or
-# the next developer cannot change its value. See README for how to keep it in
-# step with the repo automatically.
+# THE LIMIT, and where the rest of the control lives: a save payload is the
+# override *as proposed*. There is no "before" state, so this policy cannot tell
+# an added variable from an edited one, or a removed one from one never there.
+# It deliberately does NOT keep a list of variable names to work that out. Adding
+# and removing variables is enforced on the pull request instead, where the
+# before and after are both available -- policies/overrides.rego, run by
+# scripts/check.sh in the governance workflow. This policy covers what a payload
+# can show on its own: override types, variable types, and the target branch.
 # ---------------------------------------------------------------------------
 
 package override
@@ -54,23 +53,9 @@ platform_group = "Platform_Team"
 # Override types a developer may save. Platform_Team is not held to this.
 developer_override_types = {"variables"}
 
-# The variables each override has today, keyed by override identifier, which is
-# also the name of the file Harness writes. NOT an allow list -- see the header.
-#
-#   testsruthi       Global Environment override on environment testsruthi
-#                    .harness/orgs/default/projects/Kyriba/overrides/testsruthi/testsruthi.yaml
-#   testsruthi_test  Service Specific override, service `test` in that
-#                    environment. Harness auto-generates a service override's
-#                    identifier as <environmentRef>_<serviceRef>.
-#                    .harness/testsruthi_test.yaml
-existing_variables = {
-	"testsruthi": {"test"},
-	"testsruthi_test": {"test"},
-}
-
 # Branches an override change may never be committed to directly, whoever is
 # making it. The save dialog offers "Commit to an existing branch: main";
-# rule 6 refuses it.
+# rule 3 refuses it.
 protected_branches = {"main", "master"}
 
 # gitConfig travels alongside the override's content in the same object, so it
@@ -113,16 +98,7 @@ identifier = "unknown" {
 
 strip_yaml(name) = trim_suffix(trim_suffix(name, ".yaml"), ".yml")
 
-# RULE 1 -- only Platform_Team may bring a new override into being. For everyone
-# else the override has to be one this policy already knows about, because an
-# override it does not know about has no recorded before-state to protect.
-deny[msg] {
-	not in_platform_team
-	not existing_variables[identifier]
-	msg := sprintf("[not-platform-team] %v is not in %v, so may not create the override '%v'. Known overrides: %v. Creating an override, or renaming its file, belongs to the platform team; you may change the value of an existing variable.", [actor, platform_group, identifier, object.keys(existing_variables)])
-}
-
-# RULE 2 -- only Platform_Team may add an override type (manifests, config
+# RULE 1 -- only Platform_Team may add an override type (manifests, config
 # files, application settings, connection strings, anything Harness adds later).
 # This needs no before-state: it is a property of what is being saved.
 deny[msg] {
@@ -133,31 +109,9 @@ deny[msg] {
 	msg := sprintf("[not-platform-team] %v is not in %v, so may not add the override type '%v' to '%v'. Only %v may be changed, and only its values.", [actor, platform_group, kind, identifier, developer_override_types])
 }
 
-# RULE 3 -- only Platform_Team may add a variable. Guarded on `existing` so that
-# an override rule 1 already rejected is reported once, and so the message never
-# interpolates an undefined lookup -- that would make the whole rule undefined
-# and let the save through.
-deny[msg] {
-	not in_platform_team
-	existing := existing_variables[identifier]
-	name := content.variables[_].name
-	not existing[name]
-	msg := sprintf("[not-platform-team] %v is not in %v, so may not add the variable '%v' to override '%v'. It has: %v. You may change the value of one of those.", [actor, platform_group, name, identifier, existing])
-}
-
-# RULE 4 -- only Platform_Team may remove a variable. This also catches a
-# payload carrying no variables block at all, so the rules fail closed rather
-# than falling through.
-deny[msg] {
-	not in_platform_team
-	name := existing_variables[identifier][_]
-	not declared(name)
-	msg := sprintf("[not-platform-team] %v is not in %v, so may not remove the variable '%v' from override '%v'. Deleting an override variable belongs to the platform team.", [actor, platform_group, name, identifier])
-}
-
-# RULE 5 -- only Platform_Team may retype a variable. Retyping `test` to Secret
+# RULE 2 -- only Platform_Team may retype a variable. Retyping `test` to Secret
 # changes what the value means, so it is not a value change. Needs no
-# before-state either: a developer's variables must be String.
+# before-state: a developer's variables must be String.
 deny[msg] {
 	not in_platform_team
 	variable := content.variables[_]
@@ -165,7 +119,7 @@ deny[msg] {
 	msg := sprintf("[not-platform-team] %v is not in %v, so may not change variable '%v' of override '%v' to type '%v'. You may change its value, not its type.", [actor, platform_group, variable.name, identifier, variable.type])
 }
 
-# RULE 6 -- nobody commits an override straight to a protected branch, platform
+# RULE 3 -- nobody commits an override straight to a protected branch, platform
 # team included. In the "Save Overrides to Git" dialog this is the difference
 # between "Commit to an existing branch: main" and "Commit to a new branch". The
 # payload carries the target branch, so the save aimed at main is refused before
@@ -179,8 +133,4 @@ deny[msg] {
 	branch := input.overrideEntity.gitConfig.branch
 	protected_branches[branch]
 	msg := sprintf("[no-direct-commits] This change targets the protected branch '%v'. Choose 'Commit to a new branch' and tick 'Start a pull request to merge', then get the pull request reviewed. Overrides never land on '%v' directly, whoever is making the change.", [branch, branch])
-}
-
-declared(name) {
-	content.variables[_].name == name
 }

@@ -108,12 +108,12 @@ Harness forwarded none of them, and there is no `gitConfig` either:
                                        "type": "String", "value": "b" } ] } }
 ```
 
-An inline save derives the identifier `"unknown"`, which no recorded
-before-state matches, so a non-platform user is refused — **with Git Experience
-off, every inline override save by a developer is denied, a plain value change
-included.** Governing inline overrides would mean giving up the "*which*
-override is this" half of the rules and keeping only the content half. That is a
-weaker control, and it is the price of inline. Remote storage is what makes the
+An inline save derives the identifier `"unknown"` and carries no principal, so
+the principal counts as not in `Platform_Team`. The content rules (override
+types, variable types) still apply, but nothing refuses a plain String variable
+save, and there is no PR for an inline override, so **adding or removing a
+variable inline is not governed at all.** That is the price of inline.
+Remote storage is what makes the
 rest expressible, which is why `Enforce Git Experience` is load-bearing here.
 
 ## The one limit, and what stands in for it
@@ -126,52 +126,22 @@ Two of the rights above need no before-state, because they are properties of
 what is being saved: *contains an override type other than `variables`*, and
 *contains a variable whose type is not `String`*. Those are checked directly.
 
-The rest — added a variable, removed a variable, created a new override — need a
-baseline. `existing_variables` in `policies/overrides_onsave.rego` is the
-stand-in for that missing before-state:
-
-```rego
-existing_variables = {
-	"testsruthi":      {"test"},
-	"testsruthi_test": {"test"},
-}
-```
-
-**It is not an allow list.** It is a record of what is there today, consulted
-only by the rules that need a baseline, and **members of `Platform_Team` skip
-every one of those rules**. So adding a key never requires editing this file to
-get permission. It should be recorded here *afterwards*, or the next developer
-cannot change that key's value.
-
-### How to stop hand-maintaining it
-
-The file is derivable from the repo — every override YAML in `.harness/` already
-says which variables exist. Two ways to keep it in step without a human:
-
-1. **Generate it in CI.** A job on `main` walks the override files, maps each
-   file name (the identifier) to the variable names inside it, rewrites the
-   `existing_variables` block, and pushes the policy to Harness with
-   `PUT /v1/policy/overrides_value_only_onsave`. This is the recommended shape:
-   the record of "what exists" becomes a *consequence* of the repo rather than a
-   second copy of it, and it updates the moment a platform-team PR merges. Not
-   built yet — it is the obvious next piece of work.
-
-2. **Drop the baseline rules from On Save entirely** and rely on the PR check for
-   them. `policies/overrides.rego` has a real diff (`input.base` vs
-   `input.head`), so it answers "was a key added?" exactly, with no stand-in. The
-   cost is that a developer adding a key learns about it on the pull request
-   rather than in the save dialog.
-
-The PR check already enforces the group rule correctly on a true diff, so option
-2 loses no enforcement — only the early, legible message.
+The rest — added a variable, removed a variable — need a before-state, and the
+payload has none. The On Save policy deliberately does **not** keep a list of
+variable names to fake one. Those two rules are enforced on the pull request
+instead: `policies/overrides.rego` has a real diff (`input.base` vs
+`input.head`), so it answers "was a key added or removed?" exactly, with no
+stored names. A developer adding a variable can save it to a branch in the UI;
+the PR check fails and it cannot merge unless the author is in
+`.github/platform-team`.
 
 ## What enforces what
 
 | Rule | Enforced by |
 | --- | --- |
-| Only `Platform_Team` changes an override's shape | **Harness Policy as Code** — entity type `Override`, event `On Save`, severity `Error`. Reads `metadata.userGroups`. Refuses the change in the Harness UI, before anything is written. |
-| Only `Platform_Team` changes an override's shape | `policies/overrides.rego` as a required PR check — catches someone editing the YAML directly in GitHub, bypassing Harness. Reads the author from `.github/platform-team`. |
-| No direct commits to `main` | **Harness On Save rule 6** — refuses a save whose `gitConfig.branch` is `main`, i.e. the "Commit to an existing branch: main" option in the save dialog |
+| Only `Platform_Team` adds an override type or retypes a variable | **Harness Policy as Code** — entity type `Override`, event `On Save`, severity `Error`. Reads `metadata.userGroups`. Refuses the change in the Harness UI, before anything is written. |
+| Only `Platform_Team` adds or removes a variable | `policies/overrides.rego` as a required PR check — a true base/head diff, no stored names. Also catches direct YAML edits in GitHub. Reads the author from `.github/platform-team`. |
+| No direct commits to `main` | **Harness On Save rule 3** — refuses a save whose `gitConfig.branch` is `main`, i.e. the "Commit to an existing branch: main" option in the save dialog |
 | No direct commits to `main` | **GitHub branch protection** — the hard stop, and the only thing that forces the *pull request* |
 | No direct commits to `main` | `policies/overrides.rego` rule 5, on push to `main` — a detector, so a bypass shows up red |
 
@@ -196,28 +166,28 @@ come from a policy — and group membership is how the policy tells the two apar
 | Scope | project `Kyriba`, all overrides in scope |
 | Rego version | **v0** — evaluate with `opa eval --v0-compatible` |
 
-Rules 1–5 all open with `not in_platform_team`; rule 6 applies to everyone.
+Rules 1–2 open with `not in_platform_team`; rule 3 applies to everyone.
 Keep the file and the Harness copy in step.
 
 ### Two halves of "no direct commits", and why both are needed
 
-Rule 6 reads `gitConfig.branch` out of the save payload and refuses the save
+Rule 3 reads `gitConfig.branch` out of the save payload and refuses the save
 when it is `main` or `master`. That covers the **"Commit to an existing branch:
 main"** radio button in the save dialog — the developer is stopped at the
 dialog, with a message naming the branch.
 
-What rule 6 *cannot* see is the **"Start a pull request to merge"** tick box.
+What rule 3 *cannot* see is the **"Start a pull request to merge"** tick box.
 The payload does not carry it. So a developer can still commit to a new branch
-with the box unticked, and rule 6 is satisfied.
+with the box unticked, and rule 3 is satisfied.
 
 That is fine, as long as `main` is protected on GitHub: the branch exists but
 cannot reach `main` except through a reviewed pull request. **Branch protection
-is the rule that actually forces the PR** — rule 6 only stops the shortcut, and
+is the rule that actually forces the PR** — rule 3 only stops the shortcut, and
 says so clearly at the moment it is attempted.
 
 | | Stops what | Where the developer sees it |
 | --- | --- | --- |
-| Harness On Save rule 6 | aiming the commit at `main` | the save dialog, immediately |
+| Harness On Save rule 3 | aiming the commit at `main` | the save dialog, immediately |
 | GitHub branch protection | a branch reaching `main` unreviewed | the pull request |
 | `policies/overrides.rego` as a PR check | an illegal *diff* on the PR | the PR's checks |
 
