@@ -91,7 +91,8 @@ JSON
 
 # The same save on a branch: refused for a developer, allowed for the platform
 # team. This pair is the demo.
-expect "+ a variable, on a branch" dev deny <<'JSON'
+# On Save cannot see a before-state, so adding a variable is the PR check's job.
+expect "+ a variable, on a branch" dev allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "add-gdds",
                 "connectorRef": "account.github_srumonke",
@@ -109,7 +110,7 @@ expect "+ a variable, on a branch" platform allow <<'JSON'
                 {"name": "gdds", "required": false, "type": "String", "value": "sds"}]}}
 JSON
 
-# ... but not straight to main. Rule 6 binds the platform team too.
+# ... but not straight to main. Rule 3 binds the platform team too.
 expect "+ a variable, to main" platform deny <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "main",
@@ -137,7 +138,7 @@ expect "value change, to main" dev deny <<'JSON'
 JSON
 
 echo "-- removing a variable --"
-expect "delete the variable" dev deny <<'JSON'
+expect "delete the variable" dev allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "testsruthi_test-patch",
                 "connectorRef": "account.github_srumonke",
@@ -192,9 +193,9 @@ expect "+ a config file override" platform allow <<'JSON'
 JSON
 
 echo "-- creating an override, and renaming one --"
-# The file name is the identifier, so a file nobody has recorded is a new
-# override -- whether it was created or renamed into place.
-expect "an override nobody recorded" dev deny <<'JSON'
+# Creating or renaming an override file is likewise a before/after question,
+# so it is the PR check's, not On Save's.
+expect "a new override file" dev allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "new-override",
                 "connectorRef": "account.github_srumonke",
@@ -202,7 +203,7 @@ expect "an override nobody recorded" dev deny <<'JSON'
   "variables": [{"name": "test", "required": false, "type": "String", "value": "x"}]}}
 JSON
 
-expect "an override nobody recorded" platform allow <<'JSON'
+expect "a new override file" platform allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "new-override",
                 "connectorRef": "account.github_srumonke",
@@ -226,7 +227,7 @@ expect "value change in the UI" dev allow <<'JSON'
   "variables": [{"name": "test", "required": false, "type": "String", "value": "sruthi"}]}}
 JSON
 
-expect "+ a second variable" dev deny <<'JSON'
+expect "+ a second variable" dev allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "undefined-patch",
                 "connectorRef": "account.github_srumonke",
@@ -244,24 +245,22 @@ expect "value change, to master" dev deny <<'JSON'
 JSON
 
 # ---------------------------------------------------------------------------
-# Fail closed. LIVE inline payload, evaluation 68763177: an attempt to create
-# testsruthi_test inline via the API. Harness forwarded no gitConfig and no
-# metadata, so nothing identifies the override OR the principal. Unidentified
-# means "not in Platform_Team", which is the restrictive branch, so rule 1
-# refuses it -- an allow list keyed on identity has to fail that way round.
-#
-# While Git Experience is off, this denies EVERY inline override save, a plain
-# value change included. See README.
+# Unidentified payloads. LIVE inline payload, evaluation 68763177: Harness
+# forwarded no gitConfig and no metadata, so nothing identifies the override OR
+# the principal. The principal is then "not in Platform_Team", so the content
+# rules still apply (types, override kinds) -- but with no name list there is no
+# per-override rule to fail, so a plain String variable save is allowed. Adding
+# or removing a variable is the PR check's job either way.
 # ---------------------------------------------------------------------------
 echo "-- fail closed --"
-expect "LIVE INLINE: no identity at all" nobody deny <<'JSON'
+expect "LIVE INLINE: no identity at all" nobody allow <<'JSON'
 {"overrideEntity": {
   "variables": [{"name": "test", "required": false, "type": "String", "value": "b"}]}}
 JSON
 
 # A payload that names the override but not the principal is treated as a
 # developer's, not the platform team's.
-expect "known override, unknown principal" nobody deny <<'JSON'
+expect "unknown principal, +variable" nobody allow <<'JSON'
 {"overrideEntity": {
   "gitConfig": {"branch": "testsruthi_test-patch",
                 "connectorRef": "account.github_srumonke",
