@@ -2,9 +2,13 @@ overrides:
   variables:
     - name: test
       type: String
-      value: b
+      value: adf
       required: false
     - name: seuthi
       type: String
       value: sds
+      required: false
+    - name: hashdcbkja
+      type: String
+      value: dfdfvdfv
       required: false
