@@ -16,3 +16,7 @@ overrides:
       type: String
       value: dsfvdfvsv
       required: false
+    - name: sdfd
+      type: String
+      value: dfdd
+      required: false
