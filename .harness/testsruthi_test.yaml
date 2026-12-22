@@ -2,7 +2,7 @@ overrides:
   variables:
     - name: test
       type: String
-      value: b
+      value: adf
       required: false
     - name: seuthi
       type: String
